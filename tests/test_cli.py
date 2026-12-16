@@ -22,7 +22,7 @@ from phone import FakePhone, FakeUsbmuxd
 from blueferry_iphone_charging import PLUGIN_ID
 from blueferry_iphone_charging import __main__ as cli
 from blueferry_iphone_charging.__main__ import install_activation, main
-from blueferry_iphone_charging.store import LinkStore, SettingsStore
+from blueferry_iphone_charging.store import LinkStore, Settings, SettingsStore
 
 SECRETS = (PHONE_UDID, HOST_ID, PHONE_ADDRESS, PHONE_WIFI_MAC, PHONE_BT_ADDRESS,
            PHONE_BT_ADDRESS.lower(), PHONE_SERIAL, PHONE_NAME, "fe80")
@@ -56,7 +56,8 @@ def test_activation_is_left_to_a_system_manifest(tmp_path: Path, monkeypatch) ->
 
 def reply(**values) -> str:
     data = {"version": 1, "linked": True, "state": "charging", "charging": True,
-            "full": False, "external": True, "age_seconds": 30, "transport": "wifi"}
+            "full": False, "external": True, "percent": None, "age_seconds": 30,
+            "transport": "wifi"}
     data.update(values)
     return json.dumps(data)
 
@@ -65,7 +66,7 @@ def test_status_unlinked_and_not_running(tmp_path, capsys) -> None:
     assert cli.status(links=LinkStore(tmp_path / "d"), settings=SettingsStore(tmp_path / "c"),
                       fetch=lambda: None) == 0
     assert capsys.readouterr().out == (
-        "iPhone linked: no\nCheck interval: 5 min\n"
+        "iPhone linked: no\nCheck interval: 5 min\nLevel on the card: on\n"
         "Plugin: not running (`blueferry-iphone-charging probe` reads once)\n")
 
 
@@ -73,6 +74,13 @@ def test_status_unlinked_and_not_running(tmp_path, capsys) -> None:
     (reply(), "Card: charging\n"),
     (reply(state="plugged", charging=False, age_seconds=720),
      "Card: plugged in, not charging · seen 12 min ago\n"),
+    (reply(percent=82), "Card: 82 % · charging\nLevel: 82 %\n"),
+    (reply(state="plugged", charging=False, percent=82, age_seconds=720),
+     "Card: 82 % · plugged in, not charging · seen 12 min ago\nLevel: 82 %\n"),
+    # A reply without the key (plugin 0.1.0) or with an odd value: no level.
+    (reply(percent=None).replace(', "percent": null', ""), "Card: charging\n"),
+    (reply(percent=101), "Card: charging\n"),
+    (reply(percent=True), "Card: charging\n"),
     (reply(state="unreachable", age_seconds=None), "Card: not reachable\n"),
     (reply(state="waiting", age_seconds=None), "Card: waiting for the iPhone's first answer\n"),
 ])
@@ -83,8 +91,17 @@ def test_status_with_the_running_plugin(tmp_path, capsys, answer, line) -> None:
                       fetch=lambda: answer) == 0
     out = capsys.readouterr().out
     assert out == ("iPhone linked: yes\nWi-Fi connections switched on by link: yes\n"
-                   "Check interval: 5 min\n" + line)
+                   "Check interval: 5 min\nLevel on the card: on\n" + line)
     assert_private(out)
+
+
+def test_status_with_the_level_off_on_the_card(tmp_path, capsys) -> None:
+    settings = SettingsStore(tmp_path / "c")
+    settings.save(Settings(5, False))
+    assert cli.status(links=LinkStore(tmp_path / "d"), settings=settings,
+                      fetch=lambda: reply(percent=82)) == 0
+    out = capsys.readouterr().out
+    assert "Level on the card: off\nCard: charging\nLevel: 82 %\n" in out
 
 
 def test_status_with_a_damaged_link_and_a_silent_plugin(tmp_path, capsys) -> None:
@@ -233,6 +250,7 @@ def test_probe_over_usb(tmp_path, mux, phone, capsys) -> None:
                    "Charging: no\n"
                    "External power: yes\n"
                    "Fully charged: no\n"
+                   "Level: 86 %\n"
                    "State: plugged in, not charging\n")
     assert bus.calls == []              # --via usb never browses the Wi-Fi
 
@@ -246,6 +264,7 @@ def test_probe_over_wifi(tmp_path, mux, phone, capsys) -> None:
                      wifi_dial=wifi_dial, seconds=1) == 0
     out = capsys.readouterr().out
     assert out.startswith("Transport: wifi\n") and "State: charging" in out
+    assert "Level: 86 %" in out
     assert mux.requests == []           # --via wifi never asks usbmuxd
     assert_private(out)
 
@@ -282,3 +301,12 @@ def test_probe_without_a_link(tmp_path, capsys) -> None:
 def test_subcommands_are_registered() -> None:
     with pytest.raises(SystemExit):
         main(["probe", "--via", "bluetooth"])
+
+
+def test_probe_with_an_odd_level(tmp_path, mux, phone, capsys) -> None:
+    phone.battery = {"BatteryCurrentCapacity": "lots", "BatteryIsCharging": True,
+                     "ExternalConnected": True, "FullyCharged": False}
+    assert cli.probe("usb", links=linked(tmp_path), bus=probe_bus(), connect=mux.connect,
+                     seconds=1) == 0
+    out = capsys.readouterr().out
+    assert "Level: unknown\n" in out and "State: charging" in out

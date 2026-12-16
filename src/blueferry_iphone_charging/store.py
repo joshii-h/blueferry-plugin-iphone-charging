@@ -1,9 +1,10 @@
-"""What the plugin keeps on disk: its one setting and the iPhone link.
+"""What the plugin keeps on disk: its settings and the iPhone link.
 
 Both are owner-only files written atomically into owner-only directories:
 
 - ``$XDG_CONFIG_HOME/blueferry/plugins/io.weirdware.blueferry.iphonecharging/config.json``:
-  how often the linked iPhone is asked (``check_minutes``). Not secret.
+  how often the linked iPhone is asked (``check_minutes``) and whether the
+  card shows the level (``show_level``). Not secret.
 - ``$XDG_DATA_HOME/blueferry/plugins/io.weirdware.blueferry.iphonecharging/iphone-link.plist``:
   written by ``blueferry-iphone-charging link``. It holds the part of this computer's
   pair record with the iPhone that a session needs (host certificate and
@@ -308,12 +309,21 @@ class LinkStore:
         return existed
 
 
-# ---- the setting -------------------------------------------------------------------------
+# ---- the settings ------------------------------------------------------------------------
 
 
 def valid_minutes(value: Any) -> bool:
     return (isinstance(value, int) and not isinstance(value, bool)
             and CHECK_MINUTES_MIN <= value <= CHECK_MINUTES_MAX)
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """The manifest's ``[Config]`` values."""
+
+    check_minutes: int = DEFAULT_CHECK_MINUTES
+    #: Whether the card shows the battery level with the state.
+    show_level: bool = True
 
 
 class SettingsStore:
@@ -324,21 +334,29 @@ class SettingsStore:
     def path(self) -> Path:
         return self.directory / CONFIG_FILE
 
-    def load(self) -> int:
-        """``check_minutes``; the default when nothing is stored. Raises StoreError."""
+    def load(self) -> Settings:
+        """The stored settings; defaults for what is not stored (a 0.1.0 file
+        has no ``show_level``). Raises StoreError."""
         try:
             raw = json.loads(read_private(self.path).decode("utf-8"))
         except FileNotFoundError:
-            return DEFAULT_CHECK_MINUTES
+            return Settings()
         except ValueError:
             raise StoreError(f"{CONFIG_FILE} is not valid JSON") from None
-        minutes = raw.get("check_minutes", DEFAULT_CHECK_MINUTES) if isinstance(raw, dict) else None
+        if not isinstance(raw, dict):
+            raise StoreError(f"{CONFIG_FILE} is not an object")
+        minutes = raw.get("check_minutes", DEFAULT_CHECK_MINUTES)
         if not valid_minutes(minutes):
             raise StoreError(f"{CONFIG_FILE} has an unusable check_minutes")
-        return minutes
+        show_level = raw.get("show_level", True)
+        if not isinstance(show_level, bool):
+            raise StoreError(f"{CONFIG_FILE} has an unusable show_level")
+        return Settings(minutes, show_level)
 
-    def save(self, minutes: int) -> None:
-        if not valid_minutes(minutes):
+    def save(self, settings: Settings) -> None:
+        if not valid_minutes(settings.check_minutes):
             raise StoreError("check_minutes out of range")
-        write_private(self.path, (json.dumps({"check_minutes": minutes}, indent=2) + "\n")
-                      .encode("utf-8"))
+        if not isinstance(settings.show_level, bool):
+            raise StoreError("show_level is not on or off")
+        data = {"check_minutes": settings.check_minutes, "show_level": settings.show_level}
+        write_private(self.path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))

@@ -1,9 +1,10 @@
 # blueferry-plugin-iphone-charging
 
 Whether your iPhone is charging, in BlueFerry: **charging**, **fully
-charged**, **plugged in, not charging** or **not plugged in**, read from the
-iPhone's lockdown service over the USB cable or, after a one-time setup,
-over the Wi-Fi.
+charged**, **plugged in, not charging** or **not plugged in**, with the
+exact battery level in front ("82 % · charging"), read from the iPhone's
+lockdown service over the USB cable or, after a one-time setup, over the
+Wi-Fi.
 
 A plugin for [BlueFerry](https://github.com/joshii-h/blueferry) that shows
 one line in the "From plugins" section of the phone card (capability `card`,
@@ -32,8 +33,14 @@ computer**. This plugin adds the **Wi-Fi**: the iPhone on a charger
 elsewhere in the flat, in the same Wi-Fi, is read too. On the cable both
 work; the core feature notices a plug-in faster.
 
-The level itself is deliberately not shown by this plugin: BlueFerry
-already has it exactly over Bluetooth.
+The exact level comes along with the charging state, and the card shows it
+as a fallback: BlueFerry has the exact level only while its Bluetooth LE
+link to the iPhone works. That link can fail for a long time; BlueFerry then
+has only the hands-free indicator in 20 % steps (seen: "about 100 %" at a
+real 82 %). The plugin cannot feed BlueFerry's own battery display (the
+plugin API has no way to), so the level appears on the plugin's line, not
+in the header. Switch it off with the setting **Show the battery level on
+the card** if the header is enough for you.
 
 ## Requirements
 
@@ -58,8 +65,9 @@ the command it will run, and installs only after you confirm. Update with
 installs only from `https://` Git URLs; from a local checkout run
 `.venv/bin/blueferry-iphone-charging setup` instead (see "Develop").
 
-The one setting, **iPhone check interval (minutes)** (2 to 30, default 5,
-under "Advanced"), is in the plugin's settings, next to the buttons **Link
+The two settings, **iPhone check interval (minutes)** (2 to 30, default 5)
+and **Show the battery level on the card** (default on), both under
+"Advanced", are in the plugin's settings, next to the buttons **Link
 iPhone**, **Also read over Wi-Fi** and **Unlink iPhone**.
 
 ## Link
@@ -111,13 +119,18 @@ One line, titled "iPhone":
 | --- | --- | --- |
 | Not linked | No iPhone linked — Connect the iPhone by cable and unlock it, then press Link iPhone in this plugin's settings (README: Link) | Kein iPhone verknüpft — iPhone per Kabel anschliessen und entsperren, dann in den Einstellungen dieses Plugins «iPhone verknüpfen» drücken (README: Verknüpfen) |
 | Linked, no answer yet | waiting for the iPhone's first answer | wartet auf die erste Antwort des iPhones |
-| Charging | charging | lädt |
-| Full | fully charged | voll geladen |
-| On power, holding its charge | plugged in, not charging | angeschlossen, lädt nicht |
-| On battery | not plugged in | nicht angeschlossen |
-| Answer older than the interval | charging · seen 12 min ago | lädt · Stand vor 12 min |
+| Charging | 82 % · charging | 82 % · lädt |
+| Full | 100 % · fully charged | 100 % · voll geladen |
+| On power, holding its charge | 82 % · plugged in, not charging | 82 % · angeschlossen, lädt nicht |
+| On battery | 82 % · not plugged in | 82 % · nicht angeschlossen |
+| Answer older than the interval | 82 % · charging · seen 12 min ago | 82 % · lädt · Stand vor 12 min |
 | No answer for long | not reachable | nicht erreichbar |
 | Link file unusable | The stored link is unusable — Link the iPhone again (README: Link) | Die gespeicherte Verknüpfung ist unbrauchbar — Das iPhone neu verknüpfen (README: Verknüpfen) |
+
+Without a usable level (missing, or not a whole number from 0 to 100), or
+with the setting **Show the battery level on the card** off, the line is
+the state alone ("charging"). The level always belongs to the reading shown:
+once the card says "not reachable", it shows no level either.
 
 "Disabled in BlueFerry" replaces the line when the plugin is switched off
 there.
@@ -143,7 +156,7 @@ The icon is an iPhone with a bolt while it charges, with a plug while it is
 on power without charging (or full), and a plain iPhone otherwise. The
 plugin brings these three symbolic icons and copies them into your
 `hicolor` theme (`~/.local/share/icons/hicolor/scalable/status`) when it
-starts. The item sends no `glance`: the header already shows the level.
+starts. The item sends no `glance` (the level is in the line itself).
 
 The card appears in every BlueFerry client and in `blueferry cards`.
 
@@ -163,8 +176,8 @@ One attempt is: a lockdown session with the stored record, the check that
 the phone's `UniqueDeviceID` is the linked one, over the Wi-Fi the
 heartbeat (without it the iPhone closes a Wi-Fi host's connections), and
 one `GetValue` of the battery domain. Of its answer the plugin keeps
-`BatteryIsCharging`, `ExternalConnected` and `FullyCharged`; the level and
-anything else are dropped at once.
+`BatteryIsCharging`, `ExternalConnected`, `FullyCharged` and the level
+`BatteryCurrentCapacity`; anything else is dropped at once.
 
 TLS: the pair record is a private PKI made when the iPhone was trusted, its
 certificates often SHA-1 signed and without a hostname, so the usual chain
@@ -191,7 +204,9 @@ blueferry-iphone-charging status              # the link and, if it runs, the ca
 ```
 
 `probe` prints only the transport, whether the iPhone answered, the three
-flags and the state. No ids, addresses, names or the level.
+flags, the level ("Level: 82 %", or "unknown") and the state. `status`
+prints the settings, the card line and, when the plugin has one, "Level:
+82 %". No ids, addresses or names.
 
 ## Undo
 
@@ -238,12 +253,13 @@ iPhone > Reset > Reset Location & Privacy.
   atomically, and refused when it or its directory is a symlink, belongs to
   someone else or is readable by others. `unlink` deletes it. (usbmuxd
   keeps the same record, readable by root only, in `/var/lib/lockdown/`.)
-- The interval setting is in
+- The settings are in
   `~/.config/blueferry/plugins/io.weirdware.blueferry.iphonecharging/config.json`.
 - No UDID, serial number, Bluetooth, Wi-Fi or IP address, device name or
   anything of the pair record reaches the log, the card, the D-Bus reply,
   `status` or `probe`. Log lines carry states, outcome codes and counts
-  only. The tests check this for the log and every reply.
+  only; the battery level is shown on the card and in the replies. The
+  tests check this for the log and every reply.
 - The plugin asks the iPhone for its identity and its battery domain only;
   the one setting it ever changes is the iPhone's "Wi-Fi connections", and
   only when you ask for it.
@@ -272,6 +288,14 @@ The lockdown, usbmuxd and mDNS client is the one of blueferry-plugin-watch
 unplugged: three of three reads over Wi-Fi alone, single steps of 0.4 to
 3.8 s.
 
+That run was version 0.1.0, which dropped the level. The iPhone sent
+`BatteryCurrentCapacity` as a whole number (86 while holding its charge),
+so 0.2.0 shows the level from the same answer.
+
+Version 0.2.0 on the same iPhone the same day: `probe --via usb` and
+`probe --via wifi` printed "Level: 93 %" with "State: charging", and the
+card in `blueferry cards` and `status` showed "93 % · charging".
+
 With fakes only so far: "fully charged", "plugged in, not charging" and
 "not plugged in" as this plugin shows them (the iPhone was seen reporting
 external power without charging at 86 %, with other tools), the ageing to
@@ -293,7 +317,8 @@ On the plugin's own bus name (D-Bus activated, only callable by your user):
 
 ```json
 {"version": 1, "linked": true, "state": "plugged", "charging": false,
- "full": false, "external": true, "age_seconds": 120, "transport": "wifi"}
+ "full": false, "external": true, "percent": 82, "age_seconds": 120,
+ "transport": "wifi"}
 ```
 
 `state` is `charging`, `full`, `plugged`, `unplugged`, `waiting` (linked,
@@ -301,8 +326,11 @@ no answer yet), `unreachable` (no answer for three intervals),
 `unlinked`, `broken` (the link file is unusable), `disabled` or
 `starting`. `charging`, `full` and `external` are the iPhone's flags
 (`null` when it did not send one, and always `null` unless one of the four
-reading states is shown). `age_seconds` is how old the last answer is
-(`null` without one), `transport` how it came (`usb`, `wifi`, `null`).
+reading states is shown). `percent` is the battery level, a whole number
+from 0 to 100 (since 0.2.0; `null` when the iPhone sent none or an odd
+value, and under the same rule as the flags; the setting **Show the battery
+level on the card** does not affect it). `age_seconds` is how old the last
+answer is (`null` without one), `transport` how it came (`usb`, `wifi`, `null`).
 Later versions only add keys.
 
 ```sh

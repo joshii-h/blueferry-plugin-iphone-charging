@@ -19,7 +19,7 @@ lockdown ``BluetoothAddress`` with it. Every read checks that the phone's
 dialled, in the Wi-Fi only adverts carrying this computer's ``authTag``.
 
 Nothing identifying reaches the log, the card or the D-Bus reply: states,
-outcome codes and counts only.
+outcome codes, counts and the battery level only.
 """
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ from blueferry_iphone_charging.settings import blueferry_disabled
 from blueferry_iphone_charging.store import (
     DEFAULT_CHECK_MINUTES,
     LinkStore,
+    Settings,
     SettingsStore,
     StoreError,
     valid_minutes,
@@ -90,6 +91,7 @@ class View:
     #: When the current link was picked up (monotonic seconds).
     since: float | None = None
     minutes: int = DEFAULT_CHECK_MINUTES
+    show_level: bool = True
 
 
 def shown_of(view: View, now: float) -> Shown:
@@ -103,10 +105,13 @@ def _ago(seconds: float) -> str:
     return t("minutes_ago", minutes=minutes)
 
 
-def describe(result: Shown) -> str:
-    """The card subtitle (and the CLI line) for a linked iPhone."""
+def describe(result: Shown, level: int | None = None) -> str:
+    """The card subtitle (and the CLI line) for a linked iPhone; ``level``
+    (percent) goes in front of a state, never with "not reachable"."""
     if result.state in STATES:
         text = t(result.state)
+        if level is not None:
+            text = t("level", percent=level) + " · " + text
         if result.aged and result.age is not None:
             text += " · " + t("seen", ago=_ago(result.age))
         return text
@@ -125,15 +130,26 @@ def card_of(view: View, now: float) -> list[CardItem]:
     if view.mode == "broken":
         return [CardItem("setup", t("link_unusable"), icons.PHONE, t("link_unusable_hint"))]
     result = shown_of(view, now)
-    return [CardItem("iphone", t("iphone"), icons.for_state(result.state), describe(result))]
+    return [CardItem("iphone", t("iphone"), icons.for_state(result.state),
+                     describe(result, card_level(view, result)))]
+
+
+def level_of(result: Shown) -> int | None:
+    """The level of the reading shown, None while none is shown."""
+    return result.reading.level if result.reading is not None else None
+
+
+def card_level(view: View, result: Shown) -> int | None:
+    """The level for the card and ``Status``: only with ``show_level`` on."""
+    return level_of(result) if view.show_level else None
 
 
 def charging_json(view: View, now: float) -> dict[str, object]:
     """``GetCharging``'s reply (see the README)."""
     data: dict[str, object] = {
         "version": CHARGING_VERSION, "linked": view.mode == "linked", "state": view.mode,
-        "charging": None, "full": None, "external": None, "age_seconds": None,
-        "transport": None,
+        "charging": None, "full": None, "external": None, "percent": None,
+        "age_seconds": None, "transport": None,
     }
     if view.mode != "linked":
         return data
@@ -143,7 +159,7 @@ def charging_json(view: View, now: float) -> dict[str, object]:
         data["age_seconds"] = int(result.age)
     if result.reading is not None and view.sample is not None:
         data.update(charging=result.reading.charging, full=result.reading.full,
-                    external=result.reading.external,
+                    external=result.reading.external, percent=result.reading.level,
                     transport=view.sample.transport or None)
     return data
 
@@ -179,7 +195,9 @@ class ChargingService(CardService):
         self._view = View("starting")
         self._shown_key: tuple | None = None
         # Main loop only.
-        self._minutes = self._load_minutes()
+        stored = self._load_settings()
+        self._minutes = stored.check_minutes
+        self._show_level = stored.show_level
         self._link: Any = None
         self._broken = False
         self._link_stamp: Any = None
@@ -326,7 +344,7 @@ class ChargingService(CardService):
             mode = "linked"
         else:
             mode = "broken" if self._broken else "unlinked"
-        self._publish(View(mode, self._sample, self._since, self._minutes))
+        self._publish(View(mode, self._sample, self._since, self._minutes, self._show_level))
 
     def _publish(self, view: View) -> None:
         """Keep the new view; ping the clients when what they see changed."""
@@ -363,35 +381,41 @@ class ChargingService(CardService):
         if view.mode == "broken":
             return {"state": "error", "detail": t("link_unusable")}
         result = shown_of(view, self._clock())
-        detail = t("status_state", state=describe(result))
+        detail = t("status_state", state=describe(result, card_level(view, result)))
         return {"state": "busy" if result.state == WAITING else "ok", "detail": detail}
 
     # ---- setting and settings buttons (worker thread) ---------------------------------
 
-    def _load_minutes(self) -> int:
+    def _load_settings(self) -> Settings:
         try:
             return self._settings.load()
         except StoreError as error:
             log.info("settings unreadable: %s", type(error).__name__)
-            return DEFAULT_CHECK_MINUTES
+            return Settings()
 
     def config_values(self) -> dict[str, object]:
         try:
-            return {"check_minutes": self._settings.load()}
+            stored = self._settings.load()
         except StoreError:
             raise PluginCallError(t("settings_unreadable")) from None
+        return {"check_minutes": stored.check_minutes, "show_level": stored.show_level}
 
     def apply_config(self, values: dict[str, object]) -> None:
-        minutes = values.get("check_minutes", self._minutes)
+        stored = self._load_settings()      # for a key the update leaves out
+        minutes = values.get("check_minutes", stored.check_minutes)
         if not valid_minutes(minutes):
             raise ConfigError("check_minutes", t("minutes_range"))
+        show_level = values.get("show_level", stored.show_level)
+        if not isinstance(show_level, bool):
+            raise ConfigError("show_level", t("on_or_off"))
+        wanted = Settings(int(minutes), show_level)  # type: ignore[arg-type]
         try:
-            self._settings.save(int(minutes))  # type: ignore[arg-type]
+            self._settings.save(wanted)
         except (StoreError, OSError):
             raise ConfigError("", t("store_failed")) from None
 
         def take() -> None:
-            self._minutes = int(minutes)  # type: ignore[arg-type]
+            self._minutes, self._show_level = wanted.check_minutes, wanted.show_level
             self._changed()
 
         self._to_main(take)

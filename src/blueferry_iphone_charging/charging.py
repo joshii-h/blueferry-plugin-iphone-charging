@@ -16,8 +16,11 @@ held its charge). Hence:
 5. Anything else (no charging flag, or "not charging" without knowing
    whether power is connected) is no reading at all: never a guessed state.
 
-The level itself (``BatteryCurrentCapacity``) is dropped here: BlueFerry
-already shows it exactly over Bluetooth.
+The level (``BatteryCurrentCapacity``) is kept with the reading when it is a
+whole number from 0 to 100, else it is unknown; it never decides the state.
+BlueFerry shows the level exactly while its Bluetooth LE link to the iPhone
+works, otherwise only the hands-free indicator in 20 % steps, so the card
+offers this one as a fallback.
 
 :func:`shown` decides how a reading ages. A reading is a moment, and the
 plug can change any time, so:
@@ -52,11 +55,13 @@ STALE_INTERVALS = 3
 
 @dataclass(frozen=True, slots=True)
 class Reading:
-    """The iPhone's charging flags as it answered them (no level)."""
+    """The iPhone's charging flags as it answered them, and its level."""
 
     charging: bool
     external: bool | None
     full: bool | None
+    #: ``BatteryCurrentCapacity`` in percent, None when missing or odd.
+    level: int | None = None
 
     @property
     def state(self) -> str:
@@ -65,6 +70,13 @@ class Reading:
 
 def _flag(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
+
+
+def level_of(value: Any) -> int | None:
+    """A battery level in percent: a whole number from 0 to 100, else None."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 <= value <= 100 else None
 
 
 def state_of(charging: bool | None, external: bool | None, full: bool | None) -> str | None:
@@ -90,7 +102,7 @@ def parse(values: Any) -> Reading | None:
     full = _flag(values.get("FullyCharged"))
     if charging is None or state_of(charging, external, full) is None:
         return None
-    return Reading(charging, external, full)
+    return Reading(charging, external, full, level_of(values.get("BatteryCurrentCapacity")))
 
 
 @dataclass(frozen=True, slots=True)

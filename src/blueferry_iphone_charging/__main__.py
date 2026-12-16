@@ -3,7 +3,8 @@
 ``link`` stores this computer's pairing with the iPhone on the cable, so
 that the plugin can read whether it charges; it asks before switching on
 the iPhone's Wi-Fi connections. ``unlink`` undoes that. ``probe`` makes one
-read of the linked iPhone and prints only non-identifying results.
+read of the linked iPhone and prints only non-identifying results (the
+flags, the state and the battery level).
 ``status`` prints whether an iPhone is linked and, when the plugin is
 running, the line its card shows. Nothing here prints an id, an address or
 a name.
@@ -114,8 +115,15 @@ def _running_plugin() -> str | None:
     return str(proxy.GetCharging(dbus_interface=CHARGING_INTERFACE, timeout=STATUS_TIMEOUT))
 
 
-def card_line(data: dict) -> str:
-    """The card's line for a ``GetCharging`` reply."""
+def reply_level(data: dict) -> int | None:
+    """``percent`` of a ``GetCharging`` reply; None when missing or odd."""
+    from blueferry_iphone_charging.charging import level_of
+
+    return level_of(data.get("percent"))
+
+
+def card_line(data: dict, show_level: bool = True) -> str:
+    """The card's line for a ``GetCharging`` reply (``show_level``: the setting)."""
     from blueferry_iphone_charging.charging import STATES, Shown
     from blueferry_iphone_charging.i18n import t
     from blueferry_iphone_charging.service import describe
@@ -132,7 +140,8 @@ def card_line(data: dict) -> str:
     # The plugin says how old an answer is once it is older than the interval;
     # the terminal says it always.
     aged = state in STATES and age is not None and age >= 60
-    return describe(Shown(str(state), age, aged))
+    return describe(Shown(str(state), age, aged),
+                    reply_level(data) if state in STATES and show_level else None)
 
 
 def status(*, links=None, settings=None,
@@ -150,10 +159,15 @@ def status(*, links=None, settings=None,
     if stored is not None:
         print("Wi-Fi connections switched on by link: "
               + ("yes" if stored.wifi_switched_on else "no"))
+    show_level = True
     try:
-        print(f"Check interval: {settings.load()} min")
+        stored_settings = settings.load()
     except StoreError as error:
         print(f"Check interval: unreadable ({error})")
+    else:
+        show_level = stored_settings.show_level
+        print(f"Check interval: {stored_settings.check_minutes} min")
+        print(f"Level on the card: {'on' if show_level else 'off'}")
     try:
         reply = fetch()
     except Exception as error:      # D-Bus missing or the plugin did not answer
@@ -167,7 +181,11 @@ def status(*, links=None, settings=None,
     except ValueError:
         print("Plugin: unreadable answer")
         return 1
-    print(f"Card: {card_line(data if isinstance(data, dict) else {})}")
+    data = data if isinstance(data, dict) else {}
+    print(f"Card: {card_line(data, show_level)}")
+    level = reply_level(data)
+    if level is not None:
+        print(f"Level: {level} %")
     return 0
 
 
@@ -319,6 +337,7 @@ def probe(via: str = "any", *, links=None, bus=None, connect=None, wifi_dial=Non
     print(f"Charging: {_yes_no(reading.charging)}")
     print(f"External power: {_yes_no(reading.external)}")
     print(f"Fully charged: {_yes_no(reading.full)}")
+    print(f"Level: {'unknown' if reading.level is None else f'{reading.level} %'}")
     print(f"State: {t(reading.state)}")
     return 0
 

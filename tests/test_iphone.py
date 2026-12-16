@@ -82,7 +82,8 @@ def _no_usbmuxd():
 def test_read_over_usb(mux: FakeUsbmuxd, phone: FakePhone) -> None:
     result = read(mux)
     assert result.outcome == "ok" and result.transport == "usb"
-    assert result.reading == Reading(True, True, False) and result.reading.state == CHARGING
+    assert result.reading == Reading(True, True, False, 86)
+    assert result.reading.state == CHARGING
     gets = [entry for entry in phone.log if entry[:2] == ("lockdown", "GetValue")]
     # The identity check and one read of the battery domain, nothing else.
     assert gets == [("lockdown", "GetValue", None, "UniqueDeviceID"),
@@ -320,7 +321,8 @@ def test_nothing_identifying_is_logged_or_returned(mux, phone, tmp_path, caplog)
     text = caplog.text + "\n".join(repr(outcome) for outcome in outcomes)
     for secret in identifiers():
         assert secret.lower() not in text.lower(), secret
-    assert "86" not in "\n".join(repr(outcome) for outcome in outcomes)
+    # Of the battery domain only the flags and the level go on, nothing else.
+    assert "BatteryCurrentCapacity" not in text
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
