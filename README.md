@@ -167,7 +167,8 @@ The card appears in every BlueFerry client and in `blueferry cards`.
 
 Since 0.3.0 the plugin also declares the capability `battery`
 (`Capabilities=card;battery;`). It needs a BlueFerry that has it: the
-capability is **proposed for plugin API 1.7/1.8 and not merged yet**. Such
+capability is **proposed for plugin API 1.7/1.8 and not merged yet**
+([erikwb/blueferry#467](https://github.com/erikwb/blueferry/pull/467)). Such
 a BlueFerry uses the level and the charging state in its own battery
 display and low-battery warning, in every client, as a **fallback**: an
 exact Bluetooth LE level comes first, then the level read over this
@@ -353,6 +354,13 @@ so 0.2.0 shows the level from the same answer.
 Version 0.2.0 on the same iPhone the same day: `probe --via usb` and
 `probe --via wifi` printed "Level: 93 %" with "State: charging", and the
 card in `blueferry cards` and `status` showed "93 % · charging".
+
+Version 0.3.0 against a BlueFerry build that has the proposed capability
+(same iPhone, 2026-12-16, off the cable, read over Wi-Fi): `blueferry
+phone-status` went from "about 100 %" (hands-free steps) to "Battery:
+100 %" with the plugin named as the source, about a minute after the
+plugin started. The iPhone answered "fully charged" at 100 % off the
+charger; the plugin now reports `full` only with external power.
 
 With fakes only so far: "fully charged", "plugged in, not charging" and
 "not plugged in" as this plugin shows them (the iPhone was seen reporting
