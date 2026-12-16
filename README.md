@@ -290,8 +290,11 @@ unplugged: three of three reads over Wi-Fi alone, single steps of 0.4 to
 
 That run was version 0.1.0, which dropped the level. The iPhone sent
 `BatteryCurrentCapacity` as a whole number (86 while holding its charge),
-so 0.2.0 shows the level from the same answer; the level on the card and
-in `probe` is so far tested with fakes only.
+so 0.2.0 shows the level from the same answer.
+
+Version 0.2.0 on the same iPhone the same day: `probe --via usb` and
+`probe --via wifi` printed "Level: 93 %" with "State: charging", and the
+card in `blueferry cards` and `status` showed "93 % · charging".
 
 With fakes only so far: "fully charged", "plugged in, not charging" and
 "not plugged in" as this plugin shows them (the iPhone was seen reporting
