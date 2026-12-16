@@ -523,6 +523,18 @@ def test_manifest() -> None:
 # ---- the iPhone's battery for BlueFerry (proposed capability ``battery``) -----------------
 
 
+def test_full_off_the_charger_is_not_reported_as_full(tmp_path) -> None:
+    # Seen on a real iPhone: at 100 % and unplugged it answers FullyCharged
+    # true; BlueFerry would say "fully charged" for a phone on battery.
+    env = Env(tmp_path, results=[ok(charging=False, external=False, full=True, level=100)])
+    assert env.battery() == {"percent": 100, "charging": False, "full": False, "age_seconds": 0}
+
+
+def test_full_on_the_charger_is_reported(tmp_path) -> None:
+    env = Env(tmp_path, results=[ok(charging=False, external=True, full=True, level=100)])
+    assert env.battery()["full"] is True
+
+
 def test_the_released_manifest_parser_keeps_the_card_and_drops_battery() -> None:
     """BlueFerry and plugin API 1.6 do not know ``battery``: they drop it and
     load the plugin with its card, as before."""
@@ -550,7 +562,7 @@ def test_the_method_and_signal_are_on_plugin1() -> None:
                                                     "full": False}),
     (ok(), {"percent": None, "charging": True, "full": False}),
     (ok(charging=False, external=False, full=None, level=40),
-     {"percent": 40, "charging": False, "full": None}),
+     {"percent": 40, "charging": False, "full": False}),   # off the charger: not "full"
 ])
 def test_reports_what_the_last_reading_says(tmp_path, result, expected) -> None:
     env = Env(tmp_path, results=[result])

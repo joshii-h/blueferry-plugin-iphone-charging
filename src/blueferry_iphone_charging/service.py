@@ -198,8 +198,12 @@ def battery_json(view: View, now: float) -> dict[str, object]:
     result = shown_of(view, now)
     if result.reading is None or result.age is None:
         return data
-    data.update(percent=result.reading.level, charging=result.reading.charging,
-                full=result.reading.full,
+    reading = result.reading
+    # BlueFerry reads "full" as "fully charged on a charger". Seen on a real
+    # iPhone: off the cable at 100 % it still answers FullyCharged true, and
+    # BlueFerry then said "fully charged" for a phone that was not plugged in.
+    full = reading.full if reading.external is not False else False
+    data.update(percent=reading.level, charging=reading.charging, full=full,
                 age_seconds=min(MAX_BATTERY_AGE, max(0, int(result.age))))
     return data
 
