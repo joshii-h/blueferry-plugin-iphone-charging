@@ -122,8 +122,8 @@ def reply_level(data: dict) -> int | None:
     return level_of(data.get("percent"))
 
 
-def card_line(data: dict) -> str:
-    """The card's line for a ``GetCharging`` reply."""
+def card_line(data: dict, show_level: bool = True) -> str:
+    """The card's line for a ``GetCharging`` reply (``show_level``: the setting)."""
     from blueferry_iphone_charging.charging import STATES, Shown
     from blueferry_iphone_charging.i18n import t
     from blueferry_iphone_charging.service import describe
@@ -141,7 +141,7 @@ def card_line(data: dict) -> str:
     # the terminal says it always.
     aged = state in STATES and age is not None and age >= 60
     return describe(Shown(str(state), age, aged),
-                    reply_level(data) if state in STATES else None)
+                    reply_level(data) if state in STATES and show_level else None)
 
 
 def status(*, links=None, settings=None,
@@ -159,10 +159,15 @@ def status(*, links=None, settings=None,
     if stored is not None:
         print("Wi-Fi connections switched on by link: "
               + ("yes" if stored.wifi_switched_on else "no"))
+    show_level = True
     try:
-        print(f"Check interval: {settings.load()} min")
+        stored_settings = settings.load()
     except StoreError as error:
         print(f"Check interval: unreadable ({error})")
+    else:
+        show_level = stored_settings.show_level
+        print(f"Check interval: {stored_settings.check_minutes} min")
+        print(f"Level on the card: {'on' if show_level else 'off'}")
     try:
         reply = fetch()
     except Exception as error:      # D-Bus missing or the plugin did not answer
@@ -177,7 +182,7 @@ def status(*, links=None, settings=None,
         print("Plugin: unreadable answer")
         return 1
     data = data if isinstance(data, dict) else {}
-    print(f"Card: {card_line(data)}")
+    print(f"Card: {card_line(data, show_level)}")
     level = reply_level(data)
     if level is not None:
         print(f"Level: {level} %")

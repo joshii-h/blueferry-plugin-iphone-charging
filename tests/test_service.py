@@ -35,7 +35,7 @@ from blueferry_iphone_charging.service import (
     EARLY_SECONDS,
     ChargingService,
 )
-from blueferry_iphone_charging.store import LinkStore, SettingsStore
+from blueferry_iphone_charging.store import LinkStore, Settings, SettingsStore
 
 MINUTE = 60
 PHONE_ADVERT = f"{PHONE_WIFI_MAC}@fe80::1"
@@ -52,7 +52,7 @@ class Env:
         if linked:
             self.links.save(fake_link())
         if minutes is not None:
-            self.settings.save(minutes)
+            self.settings.save(Settings(minutes))
         self.results: list[ChargeResult] = list(results or [])
         self.calls: list[tuple] = []
         self.browsers = 0
@@ -413,15 +413,40 @@ def test_another_phone_is_never_read(tmp_path, mux, phone) -> None:
 
 def test_the_interval_setting(tmp_path) -> None:
     env = Env(tmp_path)
-    assert env.host.get_config() == {"values": {"check_minutes": 5}}
+    assert env.host.get_config() == {"values": {"check_minutes": 5, "show_level": True}}
     assert env.host.set_config({"check_minutes": 12}) == {"ok": True}
-    assert env.settings.load() == 12
+    assert env.settings.load() == Settings(12, True)
     reply = env.host.set_config({"check_minutes": 1})
     assert reply["ok"] is False and "check_minutes" in reply["errors"]
     env.later(10 * MINUTE)
     assert len(env.calls) == 1                  # 12 minutes now
     env.later(2 * MINUTE)
     assert len(env.calls) == 2
+
+
+def test_the_level_can_be_switched_off(tmp_path) -> None:
+    env = Env(tmp_path, results=[ok(charging=False, level=82)])
+    assert env.item()["subtitle"] == "82 % · plugged in, not charging"
+    changes = env.host.card_changed
+    assert env.host.set_config({"show_level": False}) == {"ok": True}
+    assert env.settings.load() == Settings(5, False)
+    assert env.host.get_config()["values"]["show_level"] is False
+    item = env.item()
+    assert item["subtitle"] == "plugged in, not charging" and "%" not in json.dumps(item)
+    assert env.host.card_changed == changes + 1
+    assert env.host.status()["detail"] == "iPhone: plugged in, not charging"
+    assert env.charging()["percent"] == 82      # other tools still get it
+    reply = env.host.set_config({"show_level": "no"})
+    assert reply["ok"] is False and "show_level" in reply["errors"]
+    assert env.host.set_config({"show_level": True}) == {"ok": True}
+    assert env.item()["subtitle"] == "82 % · plugged in, not charging"
+
+
+def test_the_level_setting_is_read_at_the_start(tmp_path) -> None:
+    settings = SettingsStore(tmp_path / "config")
+    settings.save(Settings(5, False))
+    env = Env(tmp_path, results=[ok(level=82)])
+    assert env.item()["subtitle"] == "charging"
 
 
 def test_link_and_unlink_buttons(tmp_path, mux, phone) -> None:
@@ -454,6 +479,10 @@ def test_manifest() -> None:
     assert manifest.name == "iPhone charging"
     assert [action.id for action in manifest.config_actions] == [
         "link_iphone", "allow_wifi", "unlink_iphone"]
+    fields = {field.key: field for field in manifest.config}
+    assert list(fields) == ["check_minutes", "show_level"]
+    level = fields["show_level"]
+    assert (level.type, level.default, level.group) == ("bool", True, "advanced")
     assert manifest.api_minor == 5
     assert CHARGING_INTERFACE == "io.github.joshii_h.BlueFerryCharging1"
 

@@ -22,7 +22,7 @@ from phone import FakePhone, FakeUsbmuxd
 from blueferry_iphone_charging import PLUGIN_ID
 from blueferry_iphone_charging import __main__ as cli
 from blueferry_iphone_charging.__main__ import install_activation, main
-from blueferry_iphone_charging.store import LinkStore, SettingsStore
+from blueferry_iphone_charging.store import LinkStore, Settings, SettingsStore
 
 SECRETS = (PHONE_UDID, HOST_ID, PHONE_ADDRESS, PHONE_WIFI_MAC, PHONE_BT_ADDRESS,
            PHONE_BT_ADDRESS.lower(), PHONE_SERIAL, PHONE_NAME, "fe80")
@@ -66,7 +66,7 @@ def test_status_unlinked_and_not_running(tmp_path, capsys) -> None:
     assert cli.status(links=LinkStore(tmp_path / "d"), settings=SettingsStore(tmp_path / "c"),
                       fetch=lambda: None) == 0
     assert capsys.readouterr().out == (
-        "iPhone linked: no\nCheck interval: 5 min\n"
+        "iPhone linked: no\nCheck interval: 5 min\nLevel on the card: on\n"
         "Plugin: not running (`blueferry-iphone-charging probe` reads once)\n")
 
 
@@ -91,8 +91,17 @@ def test_status_with_the_running_plugin(tmp_path, capsys, answer, line) -> None:
                       fetch=lambda: answer) == 0
     out = capsys.readouterr().out
     assert out == ("iPhone linked: yes\nWi-Fi connections switched on by link: yes\n"
-                   "Check interval: 5 min\n" + line)
+                   "Check interval: 5 min\nLevel on the card: on\n" + line)
     assert_private(out)
+
+
+def test_status_with_the_level_off_on_the_card(tmp_path, capsys) -> None:
+    settings = SettingsStore(tmp_path / "c")
+    settings.save(Settings(5, False))
+    assert cli.status(links=LinkStore(tmp_path / "d"), settings=settings,
+                      fetch=lambda: reply(percent=82)) == 0
+    out = capsys.readouterr().out
+    assert "Level on the card: off\nCard: charging\nLevel: 82 %\n" in out
 
 
 def test_status_with_a_damaged_link_and_a_silent_plugin(tmp_path, capsys) -> None:
