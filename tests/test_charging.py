@@ -56,10 +56,16 @@ def test_too_little_is_no_reading(values) -> None:
     assert parse(values) is None
 
 
-def test_the_level_is_not_kept() -> None:
-    reading = parse(domain())
-    assert reading == Reading(True, True, False)
-    assert "86" not in repr(reading)
+def test_the_level_is_kept_with_the_reading() -> None:
+    assert parse(domain()) == Reading(True, True, False, 86)
+    assert parse(domain(capacity=0)).level == 0
+    assert parse(domain(charging=False, full=True, capacity=100)).level == 100
+
+
+@pytest.mark.parametrize("capacity", [None, -1, 101, 86.5, "86", True, False, [86]])
+def test_an_odd_level_is_unknown_but_the_state_stays(capacity) -> None:
+    reading = parse(domain(capacity=capacity))
+    assert reading is not None and reading.state == CHARGING and reading.level is None
 
 
 # ---- ageing ------------------------------------------------------------------------------------
@@ -74,7 +80,7 @@ def sample(state_values=None, at: float = 0.0) -> Sample:
 def test_fresh_reading_is_shown_plainly() -> None:
     result = shown(sample(), 4 * MINUTE, INTERVAL)
     assert (result.state, result.aged) == (CHARGING, False)
-    assert result.age == 4 * MINUTE and result.reading == Reading(True, True, False)
+    assert result.age == 4 * MINUTE and result.reading == Reading(True, True, False, 86)
 
 
 def test_a_reading_older_than_the_interval_says_its_age() -> None:

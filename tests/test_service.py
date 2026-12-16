@@ -102,8 +102,8 @@ def _no_usbmuxd():
     raise FileNotFoundError("no usbmuxd in tests")
 
 
-def ok(charging=True, external=True, full=False, transport="usb") -> ChargeResult:
-    return ChargeResult(transport, "ok", Reading(charging, external, full))
+def ok(charging=True, external=True, full=False, transport="usb", level=None) -> ChargeResult:
+    return ChargeResult(transport, "ok", Reading(charging, external, full, level))
 
 
 # ---- not linked, disabled ---------------------------------------------------------------------
@@ -118,7 +118,7 @@ def test_without_a_link_the_iphone_is_never_asked(tmp_path) -> None:
     assert "Link iPhone" in item["subtitle"]
     assert env.charging() == {"version": 1, "linked": False, "state": "unlinked",
                               "charging": None, "full": None, "external": None,
-                              "age_seconds": None, "transport": None}
+                              "percent": None, "age_seconds": None, "transport": None}
     assert env.host.status()["state"] == "unconfigured"
 
 
@@ -158,24 +158,53 @@ def test_states_on_the_card(tmp_path, result, subtitle, icon) -> None:
     item = env.item()
     assert (item["id"], item["title"], item["subtitle"], item["icon"]) == (
         "iphone", "iPhone", subtitle, icon)
-    assert "glance" not in item              # the level is BlueFerry's, not repeated here
-    assert "%" not in json.dumps(item)
+    assert "glance" not in item
+    assert "%" not in json.dumps(item)       # no level, no percentage
+
+
+@pytest.mark.parametrize(("result", "subtitle"), [
+    (ok(level=82), "82 % · charging"),
+    (ok(charging=False, full=True, level=100), "100 % · fully charged"),
+    (ok(charging=False, level=82), "82 % · plugged in, not charging"),
+    (ok(charging=False, external=False, level=0), "0 % · not plugged in"),
+])
+def test_the_level_goes_with_the_state(tmp_path, result, subtitle) -> None:
+    env = Env(tmp_path, results=[result])
+    item = env.item()
+    assert item["subtitle"] == subtitle and "glance" not in item
+    assert env.host.status() == {"state": "ok", "detail": f"iPhone: {subtitle}"}
+
+
+def test_an_old_level_says_its_age_and_goes_with_the_state(tmp_path) -> None:
+    env = Env(tmp_path, results=[ok(level=82)])
+    env.later(12 * MINUTE)
+    assert env.item()["subtitle"] == "82 % · charging · seen 12 min ago"
+    assert env.charging()["percent"] == 82
+    env.later(4 * MINUTE)
+    assert env.item()["subtitle"] == "not reachable"
+    assert env.charging()["percent"] is None
 
 
 def test_get_charging(tmp_path) -> None:
-    env = Env(tmp_path, results=[ok(charging=False)])
+    env = Env(tmp_path, results=[ok(charging=False, level=82)])
     env.clock.now += 2 * MINUTE
     assert env.charging() == {"version": 1, "linked": True, "state": "plugged",
                               "charging": False, "full": False, "external": True,
-                              "age_seconds": 120, "transport": "usb"}
+                              "percent": 82, "age_seconds": 120, "transport": "usb"}
+
+
+def test_get_charging_without_a_level(tmp_path) -> None:
+    env = Env(tmp_path, results=[ok()])
+    assert env.charging()["percent"] is None
+    assert env.charging()["state"] == "charging"
 
 
 def test_german(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("LANG", "de_CH.UTF-8")
-    env = Env(tmp_path, results=[ok(charging=False)])
-    assert env.item()["subtitle"] == "angeschlossen, lädt nicht"
+    env = Env(tmp_path, results=[ok(charging=False, level=82)])
+    assert env.item()["subtitle"] == "82 % · angeschlossen, lädt nicht"
     env.later(12 * MINUTE)
-    assert env.item()["subtitle"] == "angeschlossen, lädt nicht · Stand vor 12 min"
+    assert env.item()["subtitle"] == "82 % · angeschlossen, lädt nicht · Stand vor 12 min"
     env.later(10 * MINUTE)
     assert env.item()["subtitle"] == "nicht erreichbar"
 
@@ -342,8 +371,8 @@ def test_end_to_end_over_the_cable(tmp_path, mux, phone) -> None:
     phone.battery = {"BatteryCurrentCapacity": 86, "BatteryIsCharging": False,
                      "ExternalConnected": True, "FullyCharged": False}
     env = Env(tmp_path, mux=mux)
-    assert env.item()["subtitle"] == "plugged in, not charging"
-    assert env.charging()["transport"] == "usb"
+    assert env.item()["subtitle"] == "86 % · plugged in, not charging"
+    assert env.charging()["transport"] == "usb" and env.charging()["percent"] == 86
 
 
 def test_end_to_end_over_wifi(tmp_path, phone) -> None:
@@ -365,7 +394,7 @@ def test_end_to_end_over_wifi(tmp_path, phone) -> None:
         bus.avahi_item(PHONE_ADVERT)
         env.later(EARLY_SECONDS)
         assert dialled and set(dialled) == {PHONE_ADDRESS}
-        assert env.item()["subtitle"] == "charging"
+        assert env.item()["subtitle"] == "86 % · charging"
         assert env.charging()["transport"] == "wifi"
         assert ("lockdown", "StartService", None, None) in phone.log   # the heartbeat
     finally:
@@ -402,8 +431,8 @@ def test_link_and_unlink_buttons(tmp_path, mux, phone) -> None:
     assert result["ok"] is True and "linked" in result["message"]
     assert env.links.load() is not None
     # The link is picked up and read at once.
-    assert env.item()["subtitle"] == "charging"
-    assert env.host.status() == {"state": "ok", "detail": "iPhone: charging"}
+    assert env.item()["subtitle"] == "86 % · charging"
+    assert env.host.status() == {"state": "ok", "detail": "iPhone: 86 % · charging"}
     result = json.loads(env.host.call("RunConfigAction", "allow_wifi"))
     assert result["ok"] is True and phone.wifi_connections is True
     result = json.loads(env.host.call("RunConfigAction", "unlink_iphone"))
@@ -438,12 +467,13 @@ def test_logs_and_replies_carry_no_identifiers(tmp_path, mux, phone, caplog) -> 
     bus.adverts[PHONE_ADVERT] = (3, PHONE_ADDRESS, tags_for(HOST_ID))
     env = Env(tmp_path, bus=bus, linked=False, mux=mux)
     env.host.call("RunConfigAction", "link_iphone")
+    replies = [env.host.call("GetCharging"), json.dumps(env.host.status())]
     env.host.call("RunConfigAction", "allow_wifi")
     bus.avahi_item(PHONE_ADVERT)
     env.later(10 * MINUTE)
     env.later(20 * MINUTE)
     env.host.card_items()
-    replies = [env.host.call("GetCharging"), json.dumps(env.host.status())]
+    replies += [env.host.call("GetCharging"), json.dumps(env.host.status())]
     env.host.call("RunConfigAction", "unlink_iphone")
     record = fake_link().record
     secrets = [PHONE_UDID, PHONE_BT_ADDRESS, PHONE_WIFI_MAC, PHONE_ADDRESS, PHONE_SERIAL,
@@ -454,4 +484,5 @@ def test_logs_and_replies_carry_no_identifiers(tmp_path, mux, phone, caplog) -> 
     text = caplog.text + "\n".join(replies)
     for secret in secrets:
         assert secret.lower() not in text.lower(), secret
-    assert "86" not in "\n".join(env.host.replies)  # the level is never passed on
+    # The level is passed on (a percentage identifies nothing).
+    assert json.loads(replies[0])["percent"] == 86 and "86 %" in replies[1]

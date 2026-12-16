@@ -3,7 +3,8 @@
 ``link`` stores this computer's pairing with the iPhone on the cable, so
 that the plugin can read whether it charges; it asks before switching on
 the iPhone's Wi-Fi connections. ``unlink`` undoes that. ``probe`` makes one
-read of the linked iPhone and prints only non-identifying results.
+read of the linked iPhone and prints only non-identifying results (the
+flags, the state and the battery level).
 ``status`` prints whether an iPhone is linked and, when the plugin is
 running, the line its card shows. Nothing here prints an id, an address or
 a name.
@@ -114,6 +115,13 @@ def _running_plugin() -> str | None:
     return str(proxy.GetCharging(dbus_interface=CHARGING_INTERFACE, timeout=STATUS_TIMEOUT))
 
 
+def reply_level(data: dict) -> int | None:
+    """``percent`` of a ``GetCharging`` reply; None when missing or odd."""
+    from blueferry_iphone_charging.charging import level_of
+
+    return level_of(data.get("percent"))
+
+
 def card_line(data: dict) -> str:
     """The card's line for a ``GetCharging`` reply."""
     from blueferry_iphone_charging.charging import STATES, Shown
@@ -132,7 +140,8 @@ def card_line(data: dict) -> str:
     # The plugin says how old an answer is once it is older than the interval;
     # the terminal says it always.
     aged = state in STATES and age is not None and age >= 60
-    return describe(Shown(str(state), age, aged))
+    return describe(Shown(str(state), age, aged),
+                    reply_level(data) if state in STATES else None)
 
 
 def status(*, links=None, settings=None,
@@ -167,7 +176,11 @@ def status(*, links=None, settings=None,
     except ValueError:
         print("Plugin: unreadable answer")
         return 1
-    print(f"Card: {card_line(data if isinstance(data, dict) else {})}")
+    data = data if isinstance(data, dict) else {}
+    print(f"Card: {card_line(data)}")
+    level = reply_level(data)
+    if level is not None:
+        print(f"Level: {level} %")
     return 0
 
 
@@ -319,6 +332,7 @@ def probe(via: str = "any", *, links=None, bus=None, connect=None, wifi_dial=Non
     print(f"Charging: {_yes_no(reading.charging)}")
     print(f"External power: {_yes_no(reading.external)}")
     print(f"Fully charged: {_yes_no(reading.full)}")
+    print(f"Level: {'unknown' if reading.level is None else f'{reading.level} %'}")
     print(f"State: {t(reading.state)}")
     return 0
 

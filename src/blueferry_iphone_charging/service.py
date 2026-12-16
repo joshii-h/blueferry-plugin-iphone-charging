@@ -19,7 +19,7 @@ lockdown ``BluetoothAddress`` with it. Every read checks that the phone's
 dialled, in the Wi-Fi only adverts carrying this computer's ``authTag``.
 
 Nothing identifying reaches the log, the card or the D-Bus reply: states,
-outcome codes and counts only.
+outcome codes, counts and the battery level only.
 """
 from __future__ import annotations
 
@@ -103,10 +103,13 @@ def _ago(seconds: float) -> str:
     return t("minutes_ago", minutes=minutes)
 
 
-def describe(result: Shown) -> str:
-    """The card subtitle (and the CLI line) for a linked iPhone."""
+def describe(result: Shown, level: int | None = None) -> str:
+    """The card subtitle (and the CLI line) for a linked iPhone; ``level``
+    (percent) goes in front of a state, never with "not reachable"."""
     if result.state in STATES:
         text = t(result.state)
+        if level is not None:
+            text = t("level", percent=level) + " · " + text
         if result.aged and result.age is not None:
             text += " · " + t("seen", ago=_ago(result.age))
         return text
@@ -125,15 +128,21 @@ def card_of(view: View, now: float) -> list[CardItem]:
     if view.mode == "broken":
         return [CardItem("setup", t("link_unusable"), icons.PHONE, t("link_unusable_hint"))]
     result = shown_of(view, now)
-    return [CardItem("iphone", t("iphone"), icons.for_state(result.state), describe(result))]
+    return [CardItem("iphone", t("iphone"), icons.for_state(result.state),
+                     describe(result, level_of(result)))]
+
+
+def level_of(result: Shown) -> int | None:
+    """The level of the reading shown, None while none is shown."""
+    return result.reading.level if result.reading is not None else None
 
 
 def charging_json(view: View, now: float) -> dict[str, object]:
     """``GetCharging``'s reply (see the README)."""
     data: dict[str, object] = {
         "version": CHARGING_VERSION, "linked": view.mode == "linked", "state": view.mode,
-        "charging": None, "full": None, "external": None, "age_seconds": None,
-        "transport": None,
+        "charging": None, "full": None, "external": None, "percent": None,
+        "age_seconds": None, "transport": None,
     }
     if view.mode != "linked":
         return data
@@ -143,7 +152,7 @@ def charging_json(view: View, now: float) -> dict[str, object]:
         data["age_seconds"] = int(result.age)
     if result.reading is not None and view.sample is not None:
         data.update(charging=result.reading.charging, full=result.reading.full,
-                    external=result.reading.external,
+                    external=result.reading.external, percent=result.reading.level,
                     transport=view.sample.transport or None)
     return data
 
@@ -363,7 +372,7 @@ class ChargingService(CardService):
         if view.mode == "broken":
             return {"state": "error", "detail": t("link_unusable")}
         result = shown_of(view, self._clock())
-        detail = t("status_state", state=describe(result))
+        detail = t("status_state", state=describe(result, level_of(result)))
         return {"state": "busy" if result.state == WAITING else "ok", "detail": detail}
 
     # ---- setting and settings buttons (worker thread) ---------------------------------

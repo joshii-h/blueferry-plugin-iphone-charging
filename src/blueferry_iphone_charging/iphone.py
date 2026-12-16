@@ -129,7 +129,7 @@ def read_charging(
                 break           # the phone answered: another way will not help
             continue
         reading = parse(values)
-        del values              # the level and anything else go no further
+        del values              # beyond the flags and the level nothing goes further
         if reading is None:
             return ChargeResult(transport, "incomplete")
         return ChargeResult(transport, "ok", reading)
