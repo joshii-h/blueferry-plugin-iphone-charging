@@ -4,7 +4,7 @@ Name=iPhone charging
 Version=0.2.0
 ApiVersion=1.5
 MinBlueFerry=0.8.1
-Capabilities=card;
+Capabilities=card;battery;
 Homepage=https://github.com/joshii-h/blueferry-plugin-iphone-charging
 Source=https://github.com/joshii-h/blueferry-plugin-iphone-charging
 Exec=blueferry-iphone-charging serve
@@ -43,3 +43,10 @@ Type=bool
 Default=true
 Advanced=true
 Help=Puts the iPhone's battery level in front of the charging state, for example "82 % · charging". BlueFerry has the exact level only while its Bluetooth LE link to the iPhone works, otherwise only the hands-free indicator in 20 % steps.
+
+[Config report_battery]
+Label=Give BlueFerry the battery level
+Type=bool
+Default=true
+Advanced=true
+Help=A BlueFerry with the proposed battery capability shows this level in its own battery display when Bluetooth LE and USB have none; the iPhone is then read every 2 minutes. Older BlueFerry versions ignore it.

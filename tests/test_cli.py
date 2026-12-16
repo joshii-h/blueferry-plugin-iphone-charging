@@ -67,6 +67,7 @@ def test_status_unlinked_and_not_running(tmp_path, capsys) -> None:
                       fetch=lambda: None) == 0
     assert capsys.readouterr().out == (
         "iPhone linked: no\nCheck interval: 5 min\nLevel on the card: on\n"
+        "Battery to BlueFerry: on\n"
         "Plugin: not running (`blueferry-iphone-charging probe` reads once)\n")
 
 
@@ -91,7 +92,8 @@ def test_status_with_the_running_plugin(tmp_path, capsys, answer, line) -> None:
                       fetch=lambda: answer) == 0
     out = capsys.readouterr().out
     assert out == ("iPhone linked: yes\nWi-Fi connections switched on by link: yes\n"
-                   "Check interval: 5 min\nLevel on the card: on\n" + line)
+                   "Check interval: 5 min\nLevel on the card: on\n"
+                   "Battery to BlueFerry: on\n" + line)
     assert_private(out)
 
 
@@ -101,7 +103,16 @@ def test_status_with_the_level_off_on_the_card(tmp_path, capsys) -> None:
     assert cli.status(links=LinkStore(tmp_path / "d"), settings=settings,
                       fetch=lambda: reply(percent=82)) == 0
     out = capsys.readouterr().out
-    assert "Level on the card: off\nCard: charging\nLevel: 82 %\n" in out
+    assert "Level on the card: off\nBattery to BlueFerry: on\nCard: charging\n" in out
+    assert out.endswith("Level: 82 %\n")
+
+
+def test_status_with_the_battery_report_off(tmp_path, capsys) -> None:
+    settings = SettingsStore(tmp_path / "c")
+    settings.save(Settings(5, True, False))
+    assert cli.status(links=LinkStore(tmp_path / "d"), settings=settings,
+                      fetch=lambda: None) == 0
+    assert "Level on the card: on\nBattery to BlueFerry: off\n" in capsys.readouterr().out
 
 
 def test_status_with_a_damaged_link_and_a_silent_plugin(tmp_path, capsys) -> None:

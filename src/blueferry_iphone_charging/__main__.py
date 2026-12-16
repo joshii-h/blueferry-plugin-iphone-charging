@@ -168,6 +168,7 @@ def status(*, links=None, settings=None,
         show_level = stored_settings.show_level
         print(f"Check interval: {stored_settings.check_minutes} min")
         print(f"Level on the card: {'on' if show_level else 'off'}")
+        print(f"Battery to BlueFerry: {'on' if stored_settings.report_battery else 'off'}")
     try:
         reply = fetch()
     except Exception as error:      # D-Bus missing or the plugin did not answer

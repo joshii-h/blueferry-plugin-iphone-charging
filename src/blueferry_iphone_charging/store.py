@@ -3,8 +3,9 @@
 Both are owner-only files written atomically into owner-only directories:
 
 - ``$XDG_CONFIG_HOME/blueferry/plugins/io.weirdware.blueferry.iphonecharging/config.json``:
-  how often the linked iPhone is asked (``check_minutes``) and whether the
-  card shows the level (``show_level``). Not secret.
+  how often the linked iPhone is asked (``check_minutes``), whether the
+  card shows the level (``show_level``) and whether BlueFerry gets the
+  battery (``report_battery``). Not secret.
 - ``$XDG_DATA_HOME/blueferry/plugins/io.weirdware.blueferry.iphonecharging/iphone-link.plist``:
   written by ``blueferry-iphone-charging link``. It holds the part of this computer's
   pair record with the iPhone that a session needs (host certificate and
@@ -324,6 +325,9 @@ class Settings:
     check_minutes: int = DEFAULT_CHECK_MINUTES
     #: Whether the card shows the battery level with the state.
     show_level: bool = True
+    #: Whether BlueFerry gets the battery through ``GetPhoneBattery``
+    #: (proposed capability ``battery``).
+    report_battery: bool = True
 
 
 class SettingsStore:
@@ -336,7 +340,8 @@ class SettingsStore:
 
     def load(self) -> Settings:
         """The stored settings; defaults for what is not stored (a 0.1.0 file
-        has no ``show_level``). Raises StoreError."""
+        has no ``show_level``, a 0.2.0 file no ``report_battery``). Raises
+        StoreError."""
         try:
             raw = json.loads(read_private(self.path).decode("utf-8"))
         except FileNotFoundError:
@@ -351,12 +356,18 @@ class SettingsStore:
         show_level = raw.get("show_level", True)
         if not isinstance(show_level, bool):
             raise StoreError(f"{CONFIG_FILE} has an unusable show_level")
-        return Settings(minutes, show_level)
+        report_battery = raw.get("report_battery", True)
+        if not isinstance(report_battery, bool):
+            raise StoreError(f"{CONFIG_FILE} has an unusable report_battery")
+        return Settings(minutes, show_level, report_battery)
 
     def save(self, settings: Settings) -> None:
         if not valid_minutes(settings.check_minutes):
             raise StoreError("check_minutes out of range")
         if not isinstance(settings.show_level, bool):
             raise StoreError("show_level is not on or off")
-        data = {"check_minutes": settings.check_minutes, "show_level": settings.show_level}
+        if not isinstance(settings.report_battery, bool):
+            raise StoreError("report_battery is not on or off")
+        data = {"check_minutes": settings.check_minutes, "show_level": settings.show_level,
+                "report_battery": settings.report_battery}
         write_private(self.path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
