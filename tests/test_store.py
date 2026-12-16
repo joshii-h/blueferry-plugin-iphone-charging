@@ -157,9 +157,11 @@ def test_record_validation() -> None:
 
 def test_settings(tmp_path: Path) -> None:
     settings = SettingsStore(tmp_path / "config")
-    assert settings.load() == Settings(DEFAULT_CHECK_MINUTES, True)
+    assert settings.load() == Settings(DEFAULT_CHECK_MINUTES, True, True)
     settings.save(Settings(12, False))
-    assert settings.load() == Settings(12, False)
+    assert settings.load() == Settings(12, False, True)
+    settings.save(Settings(12, True, False))
+    assert settings.load() == Settings(12, True, False)
     assert mode(settings.path) == 0o600
     for bad in (1, 31, True, "5"):
         with pytest.raises(StoreError):
@@ -167,10 +169,15 @@ def test_settings(tmp_path: Path) -> None:
     for bad in (1, "yes", None):
         with pytest.raises(StoreError):
             settings.save(Settings(5, bad))  # type: ignore[arg-type]
+        with pytest.raises(StoreError):
+            settings.save(Settings(5, True, bad))  # type: ignore[arg-type]
     store.write_private(settings.path, b'{"check_minutes": 0}')
     with pytest.raises(StoreError):
         settings.load()
     store.write_private(settings.path, b'{"check_minutes": 5, "show_level": 1}')
+    with pytest.raises(StoreError):
+        settings.load()
+    store.write_private(settings.path, b'{"check_minutes": 5, "report_battery": "on"}')
     with pytest.raises(StoreError):
         settings.load()
 
@@ -178,7 +185,13 @@ def test_settings(tmp_path: Path) -> None:
 def test_a_config_of_0_1_0_shows_the_level(tmp_path: Path) -> None:
     settings = SettingsStore(tmp_path / "config")
     store.write_private(settings.path, b'{"check_minutes": 12}')
-    assert settings.load() == Settings(12, True)
+    assert settings.load() == Settings(12, True, True)
+
+
+def test_a_config_of_0_2_0_reports_the_battery(tmp_path: Path) -> None:
+    settings = SettingsStore(tmp_path / "config")
+    store.write_private(settings.path, b'{"check_minutes": 12, "show_level": false}')
+    assert settings.load() == Settings(12, False, True)
 
 
 def test_default_directories_follow_xdg(monkeypatch, tmp_path: Path) -> None:

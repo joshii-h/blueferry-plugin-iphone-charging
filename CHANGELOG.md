@@ -2,6 +2,29 @@
 
 All notable changes to blueferry-plugin-iphone-charging.
 
+## 0.3.0 – 2026-12-16
+
+- BlueFerry's own battery display can use the iPhone's battery: the plugin
+  declares the capability `battery`, **proposed for plugin API 1.7/1.8 and
+  not merged yet**, and answers `Plugin1.GetPhoneBattery()` with the
+  reading the card shows (`percent`, `charging`, `full`, `age_seconds`;
+  all `null` without one, including "not reachable"). It emits
+  `PhoneBatteryChanged()` after every successful reading and once when the
+  value goes. Such a BlueFerry uses it after Bluetooth LE and USB, before
+  the hands-free 20 % steps. On other versions nothing changes: the
+  unknown capability is dropped and the card stays; the plugin still
+  depends on `blueferry-plugin-api` 1.6.0 and declares method and signal
+  itself.
+- While BlueFerry takes the value (it asked within the last 10 minutes),
+  the iPhone is read every 2 minutes instead of the interval, because
+  BlueFerry keeps a value for 180 seconds only; still one attempt at a
+  time. Otherwise the interval stays as set.
+- Setting "Give BlueFerry the battery level" (on by default, under
+  "Advanced") to switch the report off; `status` prints "Battery to
+  BlueFerry: on/off".
+- Tested with fakes only; not yet run against a BlueFerry with the
+  capability.
+
 ## 0.2.0 – 2026-12-16
 
 - The card shows the exact battery level with the state, for example

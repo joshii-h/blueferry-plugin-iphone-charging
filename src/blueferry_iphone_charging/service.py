@@ -18,6 +18,19 @@ lockdown ``BluetoothAddress`` with it. Every read checks that the phone's
 ``UniqueDeviceID`` is the linked one; on the cable only the linked UDID is
 dialled, in the Wi-Fi only adverts carrying this computer's ``authTag``.
 
+The iPhone's battery for BlueFerry (capability ``battery``, proposed for
+plugin API 1.7/1.8, not in the released library): ``GetPhoneBattery`` and the
+content-free ``PhoneBatteryChanged`` are declared here on Plugin1 directly,
+the way the released ``blueferry-plugin-api`` 1.6 exports every method, so
+the plugin needs no newer library. A BlueFerry without the capability drops
+``battery`` from the manifest and never calls the method; nothing else
+changes there. The signal goes out on every successful reading (also an
+unchanged one, which restarts BlueFerry's 180 s) and once when the value
+goes. While BlueFerry takes the value (it called ``GetPhoneBattery`` within
+:data:`CONSUMER_SECONDS`), the iPhone is read every
+:data:`BATTERY_READ_SECONDS` instead of the user's interval, still one
+attempt at a time, so the value does not lapse between readings.
+
 Nothing identifying reaches the log, the card or the D-Bus reply: states,
 outcome codes, counts and the battery level only.
 """
@@ -32,6 +45,7 @@ from typing import Any
 
 import dbus
 import dbus.service
+from blueferry.plugin_api import PLUGIN_INTERFACE
 from blueferry.plugin_api.config import ConfigError
 from blueferry.plugin_api.manifest import PluginManifest
 from blueferry.plugin_api.service import CardService, PluginCallError
@@ -65,6 +79,15 @@ CHARGING_VERSION = 1
 TICK_SECONDS = 30
 #: The shortest time between two attempts when something asked for an early one.
 EARLY_SECONDS = 20
+#: The interval while BlueFerry takes the battery: it keeps a value for 180 s
+#: after it was read (PLUGINS.md, ``battery``), so a reading every 2 minutes
+#: keeps it shown and one failed attempt lets it lapse for a minute at most.
+BATTERY_READ_SECONDS = 2 * 60
+#: How long after its last ``GetPhoneBattery`` BlueFerry counts as taking the
+#: value. BlueFerry calls once per ``PhoneBatteryChanged`` and never polls.
+CONSUMER_SECONDS = 10 * 60
+#: The largest ``age_seconds`` the contract allows.
+MAX_BATTERY_AGE = 86400
 
 Every = Callable[[int, Callable[[], bool]], object]
 ChargeRead = Callable[[Any, tuple], iphone.ChargeResult]
@@ -92,6 +115,7 @@ class View:
     since: float | None = None
     minutes: int = DEFAULT_CHECK_MINUTES
     show_level: bool = True
+    report_battery: bool = True
 
 
 def shown_of(view: View, now: float) -> Shown:
@@ -164,8 +188,34 @@ def charging_json(view: View, now: float) -> dict[str, object]:
     return data
 
 
+def battery_json(view: View, now: float) -> dict[str, object]:
+    """``GetPhoneBattery``'s reply: the reading shown, all null without one
+    (waiting, not reachable, not linked) or with ``report_battery`` off."""
+    data: dict[str, object] = {"percent": None, "charging": None, "full": None,
+                               "age_seconds": 0}
+    if view.mode != "linked" or not view.report_battery:
+        return data
+    result = shown_of(view, now)
+    if result.reading is None or result.age is None:
+        return data
+    reading = result.reading
+    # BlueFerry reads "full" as "fully charged on a charger". Seen on a real
+    # iPhone: off the cable at 100 % it still answers FullyCharged true, and
+    # BlueFerry then said "fully charged" for a phone that was not plugged in.
+    full = reading.full if reading.external is not False else False
+    data.update(percent=reading.level, charging=reading.charging, full=full,
+                age_seconds=min(MAX_BATTERY_AGE, max(0, int(result.age))))
+    return data
+
+
+def battery_known(data: dict[str, object]) -> bool:
+    return any(data[key] is not None for key in ("percent", "charging", "full"))
+
+
 class ChargingService(CardService):
-    """Capability ``card`` plus ``io.github.joshii_h.BlueFerryCharging1``."""
+    """Capability ``card``, the proposed ``battery`` (``GetPhoneBattery``,
+    ``PhoneBatteryChanged`` on Plugin1) and
+    ``io.github.joshii_h.BlueFerryCharging1``."""
 
     def __init__(
         self,
@@ -198,6 +248,10 @@ class ChargingService(CardService):
         stored = self._load_settings()
         self._minutes = stored.check_minutes
         self._show_level = stored.show_level
+        self._report_battery = stored.report_battery
+        # When BlueFerry last called GetPhoneBattery; whether it last heard of a value.
+        self._consumer_at: float | None = None
+        self._battery_known = False
         self._link: Any = None
         self._broken = False
         self._link_stamp: Any = None
@@ -296,7 +350,7 @@ class ChargingService(CardService):
         if self._off or self._link is None or self._attempting:
             return
         now = self._clock()
-        wait = EARLY_SECONDS if self._early else self._minutes * 60
+        wait = EARLY_SECONDS if self._early else self._interval(now)
         if self._last_attempt is not None and now - self._last_attempt < wait:
             return
         self._early = False
@@ -314,6 +368,15 @@ class ChargingService(CardService):
             self._to_main(lambda: self._read_done(link, result))
 
         self._start_worker(work)
+
+    def _interval(self, now: float) -> float:
+        """The user's interval, or :data:`BATTERY_READ_SECONDS` while
+        BlueFerry takes the battery (``report_battery`` on)."""
+        interval = self._minutes * 60
+        if self._report_battery and self._consumer_at is not None and \
+                now - self._consumer_at <= CONSUMER_SECONDS:
+            return min(interval, BATTERY_READ_SECONDS)
+        return interval
 
     def _read(self, link: Any, endpoints: tuple) -> iphone.ChargeResult:
         """The real read (worker thread)."""
@@ -333,24 +396,27 @@ class ChargingService(CardService):
         if result.outcome != "ok" or result.reading is None:
             return                          # a failed attempt changes nothing on screen
         self._sample = Sample(result.reading, self._clock(), result.transport)
-        self._changed()
+        self._changed(fresh=True)
 
     # ---- the view ---------------------------------------------------------------------
 
-    def _changed(self) -> None:
+    def _changed(self, *, fresh: bool = False) -> None:
+        """``fresh``: a new reading just arrived."""
         if self._off:
             return
         if self._link is not None:
             mode = "linked"
         else:
             mode = "broken" if self._broken else "unlinked"
-        self._publish(View(mode, self._sample, self._since, self._minutes, self._show_level))
+        self._publish(View(mode, self._sample, self._since, self._minutes, self._show_level,
+                           self._report_battery), fresh=fresh)
 
-    def _publish(self, view: View) -> None:
+    def _publish(self, view: View, *, fresh: bool = False) -> None:
         """Keep the new view; ping the clients when what they see changed."""
         with self._lock:
             self._view = view
         now = self._clock()
+        self._battery_changed(view, now, fresh)
         key = tuple((item.id, item.icon, item.title, item.subtitle)
                     for item in card_of(view, now)) + (view.mode,)
         if key == self._shown_key:
@@ -360,6 +426,15 @@ class ChargingService(CardService):
         log.info("view: %s%s", view.mode, f", {result.state}" if result else "")
         self.emit_card_changed()
         self._to_main(self.Changed)
+
+    def _battery_changed(self, view: View, now: float, fresh: bool) -> None:
+        """``PhoneBatteryChanged`` on every new reading BlueFerry may have
+        (unchanged ones too: they restart its 180 s) and once when the value
+        goes (not reachable, unlinked, disabled, switched off)."""
+        known = battery_known(battery_json(view, now))
+        if (known and fresh) or known != self._battery_known:
+            self._to_main(self.PhoneBatteryChanged)
+        self._battery_known = known
 
     def view(self) -> View:
         with self._lock:
@@ -398,7 +473,8 @@ class ChargingService(CardService):
             stored = self._settings.load()
         except StoreError:
             raise PluginCallError(t("settings_unreadable")) from None
-        return {"check_minutes": stored.check_minutes, "show_level": stored.show_level}
+        return {"check_minutes": stored.check_minutes, "show_level": stored.show_level,
+                "report_battery": stored.report_battery}
 
     def apply_config(self, values: dict[str, object]) -> None:
         stored = self._load_settings()      # for a key the update leaves out
@@ -408,7 +484,10 @@ class ChargingService(CardService):
         show_level = values.get("show_level", stored.show_level)
         if not isinstance(show_level, bool):
             raise ConfigError("show_level", t("on_or_off"))
-        wanted = Settings(int(minutes), show_level)  # type: ignore[arg-type]
+        report_battery = values.get("report_battery", stored.report_battery)
+        if not isinstance(report_battery, bool):
+            raise ConfigError("report_battery", t("on_or_off"))
+        wanted = Settings(int(minutes), show_level, report_battery)  # type: ignore[arg-type]
         try:
             self._settings.save(wanted)
         except (StoreError, OSError):
@@ -416,6 +495,7 @@ class ChargingService(CardService):
 
         def take() -> None:
             self._minutes, self._show_level = wanted.check_minutes, wanted.show_level
+            self._report_battery = wanted.report_battery
             self._changed()
 
         self._to_main(take)
@@ -449,6 +529,27 @@ class ChargingService(CardService):
                 return ActionResult(True, t("unlinked_wifi_left"))
             return ActionResult(True, t("unlinked"))
         return ActionResult(False, t("link_failed", code="unknown"))
+
+    # ---- D-Bus: Plugin1, proposed capability ``battery`` ----------------------------------
+
+    @dbus.service.method(
+        PLUGIN_INTERFACE, in_signature="", out_signature="s", sender_keyword="sender",
+    )
+    def GetPhoneBattery(self, sender=None) -> str:
+        """JSON ``{"percent", "charging", "full", "age_seconds"}`` (PLUGINS.md,
+        ``battery``); memory only, answers at once on the main loop."""
+        before = self.last_activity
+        self.admit(sender)
+        view = self.view()
+        if view.mode != "linked":
+            self.last_activity = before     # as GetCharging
+        elif view.report_battery:
+            self._consumer_at = self._clock()
+        return json.dumps(battery_json(view, self._clock()))
+
+    @dbus.service.signal(PLUGIN_INTERFACE, signature="")
+    def PhoneBatteryChanged(self) -> None:
+        """Content-free: BlueFerry calls GetPhoneBattery."""
 
     # ---- D-Bus: io.github.joshii_h.BlueFerryCharging1 ----------------------------------
 

@@ -11,8 +11,9 @@ one line in the "From plugins" section of the phone card (capability `card`,
 plugin name "iPhone charging"), and offers the same state on a small D-Bus
 interface for other desktop tools. It runs as its own process on the
 session bus and talks to BlueFerry only through `blueferry.plugin_api`
-(plugin API 1.5, settings buttons from 1.6; see `PLUGINS.md` in the
-BlueFerry repository).
+(plugin API 1.5, settings buttons from 1.6, and the proposed `battery`
+capability where BlueFerry has it; see `PLUGINS.md` in the BlueFerry
+repository).
 
 Card and status texts are German or English, following the locale
 (`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`), as in the other plugins; the
@@ -37,10 +38,12 @@ The exact level comes along with the charging state, and the card shows it
 as a fallback: BlueFerry has the exact level only while its Bluetooth LE
 link to the iPhone works. That link can fail for a long time; BlueFerry then
 has only the hands-free indicator in 20 % steps (seen: "about 100 %" at a
-real 82 %). The plugin cannot feed BlueFerry's own battery display (the
-plugin API has no way to), so the level appears on the plugin's line, not
-in the header. Switch it off with the setting **Show the battery level on
-the card** if the header is enough for you.
+real 82 %). The released plugin API has no way to feed BlueFerry's own
+battery display, so the level appears on the plugin's line, not in the
+header. Switch it off with the setting **Show the battery level on the
+card** if the header is enough for you. A BlueFerry with the proposed
+`battery` capability takes the level into its own display as well; see
+[The battery in BlueFerry's own display](#the-battery-in-blueferrys-own-display).
 
 ## Requirements
 
@@ -160,6 +163,61 @@ starts. The item sends no `glance` (the level is in the line itself).
 
 The card appears in every BlueFerry client and in `blueferry cards`.
 
+## The battery in BlueFerry's own display
+
+Since 0.3.0 the plugin also declares the capability `battery`
+(`Capabilities=card;battery;`). It needs a BlueFerry that has it: the
+capability is **proposed for plugin API 1.7/1.8 and not merged yet**
+([erikwb/blueferry#467](https://github.com/erikwb/blueferry/pull/467)). Such
+a BlueFerry uses the level and the charging state in its own battery
+display and low-battery warning, in every client, as a **fallback**: an
+exact Bluetooth LE level comes first, then the level read over this
+computer's USB cable, then this plugin's level (shown as exact), and only
+then the hands-free 20 % steps. "Charging" and "fully charged" from the
+plugin appear next to the battery when USB says nothing.
+
+**On other BlueFerry versions nothing changes.** BlueFerry and plugin API
+1.6 drop the unknown capability and load the plugin with its card as
+before (the manifest keeps `ApiVersion=1.5`); nobody calls the method.
+The plugin needs no newer `blueferry-plugin-api` either: it declares the
+method and the signal itself, on BlueFerry's `Plugin1` interface.
+
+What BlueFerry gets, from memory, on `Plugin1.GetPhoneBattery() → s`:
+
+```json
+{"percent": 82, "charging": true, "full": false, "age_seconds": 40}
+```
+
+- `percent`, `charging` and `full` are those of the reading the card shows
+  (`percent` `null` when the iPhone sent no usable level, `full` `null`
+  when it sent no flag), `age_seconds` is how long ago it arrived.
+- All `null` (and `age_seconds` 0) while there is no such reading: no link,
+  no answer yet, "not reachable", disabled in BlueFerry, or the setting
+  **Give BlueFerry the battery level** (on by default, under "Advanced")
+  off. The card and `GetCharging` do not depend on that setting.
+- The content-free signal `PhoneBatteryChanged()` goes out after **every**
+  successful reading, also when nothing changed, and once when the value
+  goes (not reachable, unlinked, disabled, switched off). BlueFerry calls
+  `GetPhoneBattery` on each signal and never polls.
+
+**Why every 2 minutes then.** BlueFerry keeps a value for 180 seconds after
+the plugin read it (`age_seconds` plus the time since its reply). With the
+default interval of 5 minutes the level would be shown for 3 minutes of
+every 5 and then fall back to the 20 % steps; an honest `age_seconds` and
+signals without a new reading cannot stretch that. So while BlueFerry takes
+the value (it called `GetPhoneBattery` within the last 10 minutes) and the
+setting is on, the plugin reads the iPhone every **2 minutes** instead of
+the interval (or the interval, if that is shorter), still one attempt at a
+time. A single failed attempt then lets the value lapse for about a
+minute. Without such a BlueFerry nobody calls the method and the plugin
+stays at your interval, so older versions cost nothing extra. Switching
+the setting off also ends the shorter interval.
+
+BlueFerry cannot check that the value belongs to the iPhone it is paired
+with; this plugin only reads the iPhone you linked (see "Which iPhone
+counts"), and BlueFerry names the plugin as the source in `blueferry
+phone-status` and `blueferry doctor`.
+
 ## How it reads
 
 While an iPhone is linked, every *interval* minutes (default 5) the plugin
@@ -205,8 +263,8 @@ blueferry-iphone-charging status              # the link and, if it runs, the ca
 
 `probe` prints only the transport, whether the iPhone answered, the three
 flags, the level ("Level: 82 %", or "unknown") and the state. `status`
-prints the settings, the card line and, when the plugin has one, "Level:
-82 %". No ids, addresses or names.
+prints the settings (with "Battery to BlueFerry: on"), the card line and,
+when the plugin has one, "Level: 82 %". No ids, addresses or names.
 
 ## Undo
 
@@ -232,8 +290,8 @@ iPhone > Reset > Reset Location & Privacy.
   avahi-daemon running. An iPhone with a private Wi-Fi address on an iOS
   without `authTag` is not found in the Wi-Fi; the cable still works.
 - **Minutes, not seconds.** The state is a reading every few minutes (at
-  most every 2 minutes, plus about 20 s after the iPhone appears in the
-  Wi-Fi). Plugging in or out shows up at the next answer. For the cable
+  most every 2 minutes, also while BlueFerry takes the battery, plus about
+  20 s after the iPhone appears in the Wi-Fi). Plugging in or out shows up at the next answer. For the cable
   BlueFerry's core feature (#465) is quicker.
 - One linked iPhone, chosen by `link`, not by BlueFerry's pairing (see
   "Which iPhone counts").
@@ -256,7 +314,7 @@ iPhone > Reset > Reset Location & Privacy.
 - The settings are in
   `~/.config/blueferry/plugins/io.weirdware.blueferry.iphonecharging/config.json`.
 - No UDID, serial number, Bluetooth, Wi-Fi or IP address, device name or
-  anything of the pair record reaches the log, the card, the D-Bus reply,
+  anything of the pair record reaches the log, the card, the D-Bus replies,
   `status` or `probe`. Log lines carry states, outcome codes and counts
   only; the battery level is shown on the card and in the replies. The
   tests check this for the log and every reply.
@@ -265,8 +323,9 @@ iPhone > Reset > Reset Location & Privacy.
   only when you ask for it.
 - Avahi calls are asynchronous and the read runs on a worker thread:
   nothing blocks the plugin's main loop.
-- The D-Bus interface checks the caller's Unix user like every plugin
-  method (BlueFerry's SDK), and is rate-limited.
+- The D-Bus interface and `GetPhoneBattery` check the caller's Unix user
+  like every plugin method (BlueFerry's SDK), and are rate-limited. The
+  battery reply carries the level and two flags only.
 
 ## What is verified on hardware, and what with fakes only
 
@@ -296,6 +355,13 @@ Version 0.2.0 on the same iPhone the same day: `probe --via usb` and
 `probe --via wifi` printed "Level: 93 %" with "State: charging", and the
 card in `blueferry cards` and `status` showed "93 % · charging".
 
+Version 0.3.0 against a BlueFerry build that has the proposed capability
+(same iPhone, 2026-12-16, off the cable, read over Wi-Fi): `blueferry
+phone-status` went from "about 100 %" (hands-free steps) to "Battery:
+100 %" with the plugin named as the source, about a minute after the
+plugin started. The iPhone answered "fully charged" at 100 % off the
+charger; the plugin now reports `full` only with external power.
+
 With fakes only so far: "fully charged", "plugged in, not charging" and
 "not plugged in" as this plugin shows them (the iPhone was seen reporting
 external power without charging at 86 %, with other tools), the ageing to
@@ -304,6 +370,11 @@ an iPhone on a charger that is locked and idle (a locked iPhone on battery
 stopped answering in the Wi-Fi after some minutes), wireless charging, the
 card as drawn in a BlueFerry window, and `unlink` switching Wi-Fi
 connections off. See "Check it once".
+
+The `battery` capability (0.3.0) is tested with fakes only: the reply is
+checked against the proposed contract, and that the released manifest
+parser (plugin API 1.6) keeps the card and drops `battery`. It has not run
+against a BlueFerry with the capability, nor on a real bus.
 
 ## D-Bus interface for other tools
 
@@ -331,7 +402,9 @@ from 0 to 100 (since 0.2.0; `null` when the iPhone sent none or an odd
 value, and under the same rule as the flags; the setting **Show the battery
 level on the card** does not affect it). `age_seconds` is how old the last
 answer is (`null` without one), `transport` how it came (`usb`, `wifi`, `null`).
-Later versions only add keys.
+Later versions only add keys. For BlueFerry itself the plugin also
+answers `GetPhoneBattery` on `io.weirdware.BlueFerry.Plugin1` (see
+[The battery in BlueFerry's own display](#the-battery-in-blueferrys-own-display)).
 
 ```sh
 busctl --user call io.weirdware.BlueFerry.Plugin.io.weirdware.blueferry.iphonecharging \
