@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blueferry-iphone-charging"
-version = "0.2.0"
+version = "0.3.0"
 description = "BlueFerry plugin: whether your iPhone is charging, read over lockdown by cable or Wi-Fi"
 readme = "README.md"
 license = {text = "GPL-2.0-or-later"}

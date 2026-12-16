@@ -1,7 +1,7 @@
 [BlueFerry Plugin]
 Id=io.weirdware.blueferry.iphonecharging
 Name=iPhone charging
-Version=0.2.0
+Version=0.3.0
 ApiVersion=1.5
 MinBlueFerry=0.8.1
 Capabilities=card;battery;
