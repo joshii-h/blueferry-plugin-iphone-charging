@@ -2,6 +2,20 @@
 
 All notable changes to blueferry-plugin-iphone-charging.
 
+## 0.2.0 – 2026-12-16
+
+- The card shows the exact battery level with the state, for example
+  "82 % · charging" or "100 % · fully charged", as a fallback: BlueFerry
+  has the exact level only while its Bluetooth LE link works, otherwise
+  only the hands-free indicator in 20 % steps. The plugin cannot feed
+  BlueFerry's own battery display. Without a usable level the line stays as
+  before; with "not reachable" no level is shown.
+- Setting "Show the battery level on the card" (on by default, under
+  "Advanced") to leave it off the card.
+- `GetCharging` adds `percent` (whole number 0 to 100, or `null`); `probe`
+  and `status` print "Level: 82 %"; `status` also prints whether the level
+  is on the card.
+
 ## 0.1.0 – 2026-12-16
 
 First version, for plugin API 1.5 (settings buttons from 1.6). `link`,

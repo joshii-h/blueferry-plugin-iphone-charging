@@ -1,6 +1,6 @@
-"""BlueFerry's kill switch for this plugin. The plugin's own setting (how
-often a linked iPhone is asked) and the iPhone link live in
-:mod:`blueferry_iphone_charging.store`.
+"""BlueFerry's kill switch for this plugin. The plugin's own settings (how
+often a linked iPhone is asked, whether the card shows the level) and the
+iPhone link live in :mod:`blueferry_iphone_charging.store`.
 """
 from __future__ import annotations
 
