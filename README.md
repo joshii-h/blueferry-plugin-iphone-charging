@@ -254,31 +254,32 @@ iPhone > Reset > Reset Location & Privacy.
 
 ## What is verified on hardware, and what with fakes only
 
-**This plugin has not run against a real iPhone yet.** Everything it does
-is tested with fakes only (see "Develop").
+Run against a real iPhone (iPhone 15 with iOS 27.3, 2026-12-16), from a
+checkout:
 
-What it builds on was seen on real hardware (iPhone 15 with iOS 27.3,
-2026-12-16):
+- `blueferry-iphone-charging link` with the iPhone on the cable stored the
+  link; Wi-Fi connections were already on.
+- `probe --via usb` and, with the cable still in, `probe --via wifi` both
+  answered "Charging: yes, External power: yes, Fully charged: no, State:
+  charging". So the read of the whole battery domain (`GetValue` with a
+  domain and no key) works as the fake answers it.
+- After `setup` BlueFerry listed the plugin; `blueferry cards` showed
+  "iPhone — waiting for the iPhone's first answer" and some seconds later
+  "iPhone — charging"; `status` reported the same from the running plugin.
 
-- The lockdown, usbmuxd and mDNS client in this plugin is copied from
-  blueferry-plugin-watch 0.2.1 (same author), where it ran against that
-  iPhone: `link` on the cable, `probe --via usb` and `probe --via wifi`,
-  with the session and every service inside TLS and the device certificate
-  pinned, the heartbeat answered over Wi-Fi, single Wi-Fi steps of 0.4 to
-  3.8 s.
-- With other tools: lockdown `GetValue` with the domain
-  `com.apple.mobile.battery` returned `BatteryCurrentCapacity`,
-  `BatteryIsCharging`, `ExternalConnected` and `FullyCharged`; at 86 % the
-  phone reported `ExternalConnected` true with `BatteryIsCharging` false
-  for a while. Lockdown `GetValue` of `BluetoothAddress` (no domain) equals
-  the address BlueZ has for the paired iPhone (not used here, see "Which
-  iPhone counts").
+The lockdown, usbmuxd and mDNS client is the one of blueferry-plugin-watch
+0.2.1 (same author), which also ran against that iPhone with the cable
+unplugged: three of three reads over Wi-Fi alone, single steps of 0.4 to
+3.8 s.
 
-Not seen on hardware yet: this plugin's own read of the battery domain
-(`GetValue` with a domain and no key, as the fake answers it), the card in
-a BlueFerry client, `GetCharging`, the ageing to "not reachable", an iPhone
-on a charger that is locked and idle, `status` against the running plugin,
-and `unlink` switching Wi-Fi connections off. See "Check it once".
+With fakes only so far: "fully charged", "plugged in, not charging" and
+"not plugged in" as this plugin shows them (the iPhone was seen reporting
+external power without charging at 86 %, with other tools), the ageing to
+"not reachable", a read over Wi-Fi with the cable unplugged by this plugin,
+an iPhone on a charger that is locked and idle (a locked iPhone on battery
+stopped answering in the Wi-Fi after some minutes), wireless charging, the
+card as drawn in a BlueFerry window, and `unlink` switching Wi-Fi
+connections off. See "Check it once".
 
 ## D-Bus interface for other tools
 

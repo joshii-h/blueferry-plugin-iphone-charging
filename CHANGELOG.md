@@ -2,10 +2,11 @@
 
 All notable changes to blueferry-plugin-iphone-charging.
 
-## 0.1.0 – unreleased
+## 0.1.0 – 2026-12-16
 
-First version, for plugin API 1.5 (settings buttons from 1.6). Tested with
-fakes only; it has not run against a real iPhone yet (see "What is verified
+First version, for plugin API 1.5 (settings buttons from 1.6). `link`,
+`probe` over the cable and over Wi-Fi and the card ran against a real
+iPhone 15 (iOS 27.3); the rest is tested with fakes (see "What is verified
 on hardware" in the README).
 
 - One card line "iPhone": charging, fully charged, plugged in (not
