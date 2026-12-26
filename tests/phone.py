@@ -88,6 +88,9 @@ class FakePhone:
         #: Values without a domain (identifiers the plugin must never pass on).
         self.values: dict[str, Any] = {"BluetoothAddress": PHONE_BT_ADDRESS.lower(),
                                        "SerialNumber": PHONE_SERIAL, "DeviceName": PHONE_NAME}
+        #: Whether the phone reports ``EnableWifiConnections`` at all; a real
+        #: iPhone that never had it set answers ``MissingValue``.
+        self.wifi_reports = True
         self.wifi_connections = False
         self.heartbeat_marcos = 1
         #: Raw bytes the lockdown port sends instead of its next reply.
@@ -200,6 +203,8 @@ class FakePhone:
                     return {"Request": name, "Error": "MissingValue"}, False
                 return {"Request": name, "Domain": domain, "Value": self.battery}, False
             if domain == WIRELESS and key == "EnableWifiConnections":
+                if not self.wifi_reports:
+                    return {"Request": name, "Error": "MissingValue"}, False
                 return {"Request": name, "Domain": domain, "Key": key,
                         "Value": self.wifi_connections}, False
             return {"Request": name, "Error": "MissingValue"}, False

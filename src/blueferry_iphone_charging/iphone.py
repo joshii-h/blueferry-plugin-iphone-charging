@@ -149,6 +149,19 @@ class LinkOutcome:
     wifi_on: bool | None = None
 
 
+def _wifi_connections(session: Session) -> bool | None:
+    """The phone's ``EnableWifiConnections``: a bool, or None when it does not
+    report the setting at all (``MissingValue``: never set, treated as off).
+    Any other failure stays a LockdownFailure."""
+    try:
+        value = session.value(WIFI_CONNECTIONS, domain=WIRELESS_DOMAIN)
+    except LockdownFailure as error:
+        if error.code == "refused:MissingValue":
+            return None
+        raise
+    return value if isinstance(value, bool) else None
+
+
 def link_phone(links: LinkStore, *, connect: Connect | None = None,
                timeout: float = DEFAULT_TIMEOUT) -> LinkOutcome:
     """Store this computer's pair record with the iPhone on the cable."""
@@ -173,7 +186,7 @@ def link_phone(links: LinkStore, *, connect: Connect | None = None,
         with Session(dial, record, timeout=timeout) as session:
             if session.unique_id() != phone.udid:
                 return LinkOutcome("wrong-phone")
-            wifi = session.value(WIFI_CONNECTIONS, domain=WIRELESS_DOMAIN)
+            wifi = _wifi_connections(session)
     except LockdownFailure as error:
         return LinkOutcome(error.code)
     try:
@@ -216,7 +229,10 @@ def switch_wifi(links: LinkStore, on: bool, *, connect: Connect | None = None,
         with session:
             if session.unique_id() != link.udid:
                 return "wrong-phone"
-            if session.value(WIFI_CONNECTIONS, domain=WIRELESS_DOMAIN) is on:
+            current = _wifi_connections(session)
+            if current is None:
+                current = False           # never set: off
+            if current is on:
                 return "already-on" if on else "already-off"
             session.set_value(WIFI_CONNECTIONS, on, domain=WIRELESS_DOMAIN)
     except LockdownFailure as error:
