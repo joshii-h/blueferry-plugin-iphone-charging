@@ -202,6 +202,20 @@ def test_a_pin_failure_does_not_fall_back_to_wifi(mux: FakeUsbmuxd, phone: FakeP
 # ---- link, Wi-Fi, unlink ---------------------------------------------------------------------
 
 
+def test_link_stores_the_record_when_the_phone_reports_no_wifi_setting(
+        mux: FakeUsbmuxd, phone: FakePhone, tmp_path) -> None:
+    """An iPhone that never had EnableWifiConnections set answers MissingValue;
+    that means off, it must not fail the link."""
+    phone.wifi_reports = False
+    links = LinkStore(tmp_path / "plugin")
+    outcome = iphone.link_phone(links, connect=mux.connect, timeout=2)
+    assert outcome.code == "linked" and outcome.wifi_on is None
+    assert links.load() is not None
+    assert phone.wifi_connections is False
+    assert iphone.switch_wifi(links, True, connect=mux.connect, timeout=2) == "on"
+    assert phone.wifi_connections is True
+
+
 def test_link_stores_the_record(mux: FakeUsbmuxd, phone: FakePhone, tmp_path) -> None:
     links = LinkStore(tmp_path / "plugin")
     outcome = iphone.link_phone(links, connect=mux.connect, timeout=2)
